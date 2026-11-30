@@ -3,7 +3,6 @@ import time
 from app.graph.state import VoiceAgentState
 from app.llm.client import llm_client, SYSTEM_PROMPT
 from app.observability import tracer
-from app.safety.memory import memory_registry
 
 def n_agent(state: VoiceAgentState) -> VoiceAgentState:
     start_t = time.perf_counter()
@@ -121,15 +120,21 @@ def n_agent(state: VoiceAgentState) -> VoiceAgentState:
                 "steps": steps
             }
 
-        # 3. Direct question answering via KB
+        # 3. Direct question answering via KB with multi-turn conversation memory
+        from app.safety.memory import memory_registry
         memory = memory_registry.get(session_id)
-        recent_messages = memory.build_messages()
+        mem_state = memory.as_state()
 
-        messages = [
-            {"role": "system", "content": f"{SYSTEM_PROMPT}\n\n{context}"},
-            *recent_messages,
-            {"role": "user", "content": transcript}
-        ]
+        system_content = f"{SYSTEM_PROMPT}\n\n{context}"
+        if mem_state.summary:
+            system_content += f"\n\n<conversation_summary>\nSummary of earlier turns in this call session:\n{mem_state.summary}\n</conversation_summary>"
+
+        messages = [{"role": "system", "content": system_content}]
+        # Include recent turns from this call session for conversational continuity
+        messages.extend(memory.build_messages())
+        # Current user turn
+        messages.append({"role": "user", "content": transcript})
+
         with tracer.span("llm:completion", session_id, kind="llm", attributes={"model": llm_client.fast_model}) as llm_span:
             reply = llm_client.complete(messages)
             llm_span.attributes["reply_len"] = len(reply)

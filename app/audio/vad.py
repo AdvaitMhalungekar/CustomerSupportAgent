@@ -106,21 +106,27 @@ class UtteranceSegmenter:
     """
     Accumulates VAD frame decisions and emits complete utterance buffers
     based on a configurable silence timeout.
+    Filters out noise clicks and low-energy false speech triggers.
     """
     def __init__(
         self,
         vad: SileroVAD,
         silence_timeout_ms: int = 600,
         pre_buffer_ms: int = 200,
+        min_speech_frames: int = 4,      # Require at least ~130ms of sustained speech
+        min_utterance_rms: float = 35.0,  # Filter out low-energy line static
     ):
         self.vad = vad
         self.silence_timeout_frames = max(1, silence_timeout_ms // 32)
         self.pre_buffer_frames = max(1, pre_buffer_ms // 32)
+        self.min_speech_frames = min_speech_frames
+        self.min_utterance_rms = min_utterance_rms
 
         self._buffer: List[np.ndarray] = []
         self._pre_buffer: List[np.ndarray] = []
         self._in_speech = False
         self._silence_count = 0
+        self._speech_frames_in_utterance = 0
 
     def process_frame(self, frame: np.ndarray, is_speech: Optional[bool] = None) -> Optional[np.ndarray]:
         """
@@ -136,7 +142,9 @@ class UtteranceSegmenter:
                 # Prepend pre-buffer to catch leading edge
                 self._buffer = list(self._pre_buffer)
                 self._in_speech = True
+                self._speech_frames_in_utterance = 0
             self._buffer.append(frame)
+            self._speech_frames_in_utterance += 1
             self._silence_count = 0
             self._pre_buffer = []
         else:
@@ -144,13 +152,20 @@ class UtteranceSegmenter:
                 self._buffer.append(frame)
                 self._silence_count += 1
                 if self._silence_count >= self.silence_timeout_frames:
-                    # Utterance ended — emit
-                    utterance = np.concatenate(self._buffer)
+                    # Utterance ended — check if it contains genuine speech
+                    utterance = np.concatenate(self._buffer) if self._buffer else None
+                    frames_count = self._speech_frames_in_utterance
                     self._buffer = []
                     self._in_speech = False
                     self._silence_count = 0
+                    self._speech_frames_in_utterance = 0
                     self._pre_buffer = []
-                    return utterance
+
+                    if utterance is not None and frames_count >= self.min_speech_frames:
+                        rms = float(np.sqrt(np.mean(utterance.astype(np.float32) ** 2)))
+                        if rms >= self.min_utterance_rms:
+                            return utterance
+                    return None
             else:
                 # Keep rolling pre-buffer for voice onset capture
                 self._pre_buffer.append(frame)
@@ -161,12 +176,19 @@ class UtteranceSegmenter:
 
     def flush(self) -> Optional[np.ndarray]:
         """Force emit any pending speech (e.g., on WebSocket close)."""
-        if self._buffer:
+        if self._buffer and self._speech_frames_in_utterance >= self.min_speech_frames:
             utterance = np.concatenate(self._buffer)
             self._buffer = []
             self._in_speech = False
             self._silence_count = 0
-            return utterance
+            self._speech_frames_in_utterance = 0
+            rms = float(np.sqrt(np.mean(utterance.astype(np.float32) ** 2)))
+            if rms >= self.min_utterance_rms:
+                return utterance
+        self._buffer = []
+        self._in_speech = False
+        self._silence_count = 0
+        self._speech_frames_in_utterance = 0
         return None
 
     def is_speech_active(self) -> bool:

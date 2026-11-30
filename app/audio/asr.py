@@ -78,6 +78,13 @@ class GroqASR:
         if audio_pcm is None or len(audio_pcm) == 0:
             return "", True
 
+        # Check audio energy and duration: filter line noise and clicks
+        duration_sec = len(audio_pcm) / sample_rate
+        rms = float(np.sqrt(np.mean(audio_pcm.astype(np.float32) ** 2)))
+        if rms < 35.0 or duration_sec < 0.35:
+            logger.debug(f"Audio chunk too quiet (rms={rms:.1f}) or short ({duration_sec:.2f}s) for ASR. Skipping.")
+            return "", True
+
         if self.is_offline or self._client is None:
             return self._stub_transcribe(audio_pcm), False
 
@@ -98,6 +105,17 @@ class GroqASR:
                 raw_text = transcription.text.strip()
                 normalized = normalize_asr_transcript(raw_text)
                 logger.debug(f"ASR ({asr_ms:.0f}ms): '{raw_text}' -> '{normalized}'")
+
+                # Filter known Whisper silence hallucinations on short/quiet segments
+                hallucination_candidates = {
+                    "thank you.", "thank you", "thanks.", "thanks", "thank you very much.",
+                    "bye.", "bye", "goodbye.", "goodbye", "bye-bye.", "bye bye",
+                    "wow.", "wow", "you.", "you", "subtitles by...", ".", "0"
+                }
+                if normalized.lower() in hallucination_candidates and (duration_sec < 1.2 or rms < 60.0):
+                    logger.info(f"Filtered probable Whisper hallucination on quiet audio: '{normalized}' (rms={rms:.1f}, dur={duration_sec:.2f}s)")
+                    return "", True
+
                 return normalized, _is_backchannel(normalized)
 
             except Exception as e:

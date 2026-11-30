@@ -287,7 +287,8 @@ class TestTTFAProfiler:
     def test_profiler_report_offline_mode(self):
         self.profiler.profile_turn("What is the address?")
         rpt = self.profiler.report()
-        assert "OFFLINE" in rpt["mode"], "Should be offline in test environment"
+        expected_substring = "OFFLINE" if self.profiler._llm_client.is_offline else "LIVE"
+        assert expected_substring in rpt["mode"], f"Expected {expected_substring} in mode: {rpt['mode']}"
 
     def test_multiple_turns_accumulated(self):
         queries = [

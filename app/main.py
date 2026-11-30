@@ -234,7 +234,12 @@ class VoiceSession:
         self.stream_sid: Optional[str] = None
         self.vad = SileroVAD()
         # Telephony uses slightly lower silence timeout (500ms) for snappy response
-        self.segmenter = UtteranceSegmenter(self.vad, silence_timeout_ms=500 if is_twilio else 600)
+        self.segmenter = UtteranceSegmenter(
+            self.vad,
+            silence_timeout_ms=500 if is_twilio else 600,
+            min_speech_frames=4 if is_twilio else 3,
+            min_utterance_rms=35.0 if is_twilio else 20.0,
+        )
         self.turn_detector = build_turn_detector()
         self.turn_index = 0
         self.conversation_history: list = []
@@ -242,9 +247,11 @@ class VoiceSession:
         self.current_tts_task: Optional[asyncio.Task] = None
         self.barge_in_buffer: Optional[np.ndarray] = None
         self.t_vad_end: Optional[float] = None  # timestamp when utterance was sealed
+        self.connected_at: float = time.perf_counter()
         self._leftover_bytes: bytes = b""
         self._packet_count: int = 0
         self._speech_frame_count: int = 0
+        self._consecutive_speech_frames: int = 0
 
     async def send_json(self, msg: dict):
         try:
@@ -333,10 +340,14 @@ async def voice_websocket(ws: WebSocket):
 
                     # Run VAD exactly once per frame
                     is_sp = session.vad.is_speech(frame)
+                    if is_sp:
+                        session._consecutive_speech_frames += 1
+                    else:
+                        session._consecutive_speech_frames = 0
 
-                    # --- Barge-in detection while TTS is playing ---
-                    if session.is_speaking and is_sp:
-                        logger.info(f"[{session_id}] BARGE-IN detected!")
+                    # --- Barge-in detection while TTS is playing (require sustained speech) ---
+                    if session.is_speaking and session._consecutive_speech_frames >= 3:
+                        logger.info(f"[{session_id}] BARGE-IN detected! (frames={session._consecutive_speech_frames})")
                         await session.stop_speaking()
                         await session.send_json({"type": "barge_in_detected"})
 
@@ -375,6 +386,11 @@ async def voice_websocket(ws: WebSocket):
     except Exception as e:
         logger.error(f"Session {session_id} error: {e}")
         await session.send_json({"type": "error", "message": str(e)})
+    finally:
+        await session.stop_speaking()
+        from app.safety.memory import memory_registry
+        memory_registry.clear(session_id)
+        logger.info(f"Voice session {session_id} ended and memory cleanly reset.")
 
 
 @app.websocket("/ws/twilio")
@@ -435,6 +451,9 @@ async def twilio_websocket(ws: WebSocket):
                     is_sp = session.vad.is_speech(frame)
                     if is_sp:
                         session._speech_frame_count += 1
+                        session._consecutive_speech_frames += 1
+                    else:
+                        session._consecutive_speech_frames = 0
 
                     # Log every 100 packets to monitor audio stream alive
                     if session._packet_count % 100 == 0:
@@ -442,9 +461,14 @@ async def twilio_websocket(ws: WebSocket):
                         logger.info(f"[{session_id}] Audio alive: packets={session._packet_count}, current frame RMS={rms:.1f}, speech_frames={session._speech_frame_count}")
 
                     # Barge-in: caller starts speaking while TTS is playing
-                    if session.is_speaking and is_sp:
-                        logger.info(f"[{session_id}] Telephony BARGE-IN detected! Interrupting audio.")
-                        await session.stop_speaking()
+                    # Require call to be connected for at least 1.0s (prevent pickup pop)
+                    # and at least 3 consecutive speech frames (~100ms) with vocal energy
+                    call_age = time.perf_counter() - session.connected_at
+                    if session.is_speaking and session._consecutive_speech_frames >= 3 and call_age > 1.0:
+                        frame_rms = float(np.sqrt(np.mean(frame.astype(np.float32) ** 2)))
+                        if frame_rms > 50.0:
+                            logger.info(f"[{session_id}] Telephony BARGE-IN detected! (frames={session._consecutive_speech_frames}, rms={frame_rms:.1f}). Interrupting audio.")
+                            await session.stop_speaking()
 
                     # VAD segmentation using pre-computed is_speech (prevents double RNN advance)
                     utterance = session.segmenter.process_frame(frame, is_speech=is_sp)
@@ -469,6 +493,9 @@ async def twilio_websocket(ws: WebSocket):
         logger.error(f"Twilio session {session_id} error: {e}")
     finally:
         await session.stop_speaking()
+        from app.safety.memory import memory_registry
+        memory_registry.clear(session_id)
+        logger.info(f"Twilio session {session_id} ended and memory cleanly reset.")
 
 
 async def _handle_utterance(session: VoiceSession, audio: np.ndarray):
