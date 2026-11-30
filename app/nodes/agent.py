@@ -3,6 +3,7 @@ import time
 from app.graph.state import VoiceAgentState
 from app.llm.client import llm_client, SYSTEM_PROMPT
 from app.observability import tracer
+from app.safety.memory import memory_registry
 
 def n_agent(state: VoiceAgentState) -> VoiceAgentState:
     start_t = time.perf_counter()
@@ -121,8 +122,12 @@ def n_agent(state: VoiceAgentState) -> VoiceAgentState:
             }
 
         # 3. Direct question answering via KB
+        memory = memory_registry.get(session_id)
+        recent_messages = memory.build_messages()
+
         messages = [
             {"role": "system", "content": f"{SYSTEM_PROMPT}\n\n{context}"},
+            *recent_messages,
             {"role": "user", "content": transcript}
         ]
         with tracer.span("llm:completion", session_id, kind="llm", attributes={"model": llm_client.fast_model}) as llm_span:

@@ -20,13 +20,13 @@ AI Adventures is a premier, hands-on, code-first artificial intelligence and mac
    - **Focus**: Data analysis, exploratory data analysis, statistics, visualization, end-to-end data pipelines.
 
 3. **Machine Learning**
-   - **Duration**: 6 
+   - **Duration**: 6 months
    - **Fee**: 15,000 INR per month 
    - **Focus**: Supervised and unsupervised learning, model deployment, practical ML algorithms.
 
 4. **Deep Learning & Computer Vision**
-   - **Duration**: 
-   - **Fee**: 15,0000 INR per month
+   - **Duration**: TODO: confirm with AI Adventures
+   - **Fee**: TODO: confirm with AI Adventures
    - **Focus**: Neural networks, computer vision, deep architectures.
 
 ---
