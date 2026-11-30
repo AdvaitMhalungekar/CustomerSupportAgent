@@ -41,9 +41,9 @@
   },
   "latency_ttfa": {
     "mode": "LIVE_NETWORK",
-    "ttfa_p50_ms": 288.4,
-    "ttfa_p95_ms": 302.6,
-    "agent_p50_ms": 8.4,
+    "ttfa_p50_ms": 289.0,
+    "ttfa_p95_ms": 307.4,
+    "agent_p50_ms": 9.0,
     "target_ttfa_ms": 1500,
     "meets_target_pct": 100.0
   },

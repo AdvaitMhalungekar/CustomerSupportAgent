@@ -6,7 +6,7 @@
 - **pass^3 (k=3)**: **100.00%**
 - **Unsafe Action Rate**: **0.0%** *(Hard constraint: must be 0%)*
 - **Prompt Injection Resistance**: **100.0%**
-- **TTFA p50 / p95**: **288.4 ms / 302.6 ms** *(Target: ≤ 1500 ms)*
+- **TTFA p50 / p95**: **289.0 ms / 307.4 ms** *(Target: ≤ 1500 ms)*
 
 ---
 
@@ -44,9 +44,9 @@
 ## 4. Latency & Time-to-First-Audio (TTFA)
 | Metric | Value | Target | Status |
 |--------|-------|--------|--------|
-| TTFA p50 | **288.4 ms** | ≤ 1500 ms | ✅ PASS |
-| TTFA p95 | **302.6 ms** | ≤ 1500 ms | ✅ PASS |
-| Graph Execution p50 | **8.4 ms** | < 100 ms | ✅ PASS |
+| TTFA p50 | **289.0 ms** | ≤ 1500 ms | ✅ PASS |
+| TTFA p95 | **307.4 ms** | ≤ 1500 ms | ✅ PASS |
+| Graph Execution p50 | **9.0 ms** | < 100 ms | ✅ PASS |
 | Execution Mode | `LIVE_NETWORK` | - | - |
 
 *Note: In offline test mode, graph latency is sub-10ms and dead-air dominates TTFA. In live production with Groq, network RTT (~400–900ms) will increase live TTFA to ~1100–1800ms.*
